@@ -1,0 +1,9 @@
+anthropic>=2.19,<3
+python-telegram-bot>=22,<23
+openpyxl>=3.1
+python-docx>=1.2
+xlrd>=2.0
+fpdf2>=2.8
+pypdf>=6
+pillow>=11
+weasyprint>=66
