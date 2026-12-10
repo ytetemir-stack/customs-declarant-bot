@@ -2,6 +2,10 @@
 
 **English** · [Русский](README.ru.md)
 
+[![Telegram](https://img.shields.io/badge/Telegram-@declarantkz__bot-26A5E4?logo=telegram&logoColor=white)](https://t.me/declarantkz_bot)
+
+**Try it:** [@declarantkz_bot](https://t.me/declarantkz_bot)
+
 A Telegram bot that takes the routine out of a customs broker's day in Kazakhstan (Eurasian Economic Union): it translates Chinese shipping documents into Russian PDFs, suggests and verifies HS codes (TN VED EAEU), drafts box 31 of the customs declaration, cross-checks document packages and declaration drafts, and calculates duties in tenge at the National Bank of Kazakhstan rate. It runs in production on a VPS in Docker, with prepaid per-user billing in KZT.
 
 ## Features

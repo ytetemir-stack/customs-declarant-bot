@@ -2,6 +2,10 @@
 
 [English](README.md) · **Русский**
 
+[![Telegram](https://img.shields.io/badge/Telegram-@declarantkz__bot-26A5E4?logo=telegram&logoColor=white)](https://t.me/declarantkz_bot)
+
+**Попробовать:** [@declarantkz_bot](https://t.me/declarantkz_bot)
+
 
 Бот закрывает рутину декларанта: перевод китайских документов, подбор кодов ТН ВЭД, описание товара для графы 31, сверку пакета документов и черновика ДТ, расчёт платежей по курсу НБ РК. Работает в продакшене на VPS в Docker, с платным доступом по балансу в тенге.
 
