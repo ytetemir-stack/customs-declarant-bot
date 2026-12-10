@@ -1,5 +1,7 @@
 # 🛃 AI-ассистент таможенного декларанта (Telegram-бот)
 
+[English](README.en.md) · **Русский**
+
 > Telegram bot that helps customs brokers in Kazakhstan (EAEU): translates Chinese shipping documents into Russian PDFs, suggests and verifies HS codes (ТН ВЭД ЕАЭС), drafts box 31 of the customs declaration, checks declaration drafts against source documents and calculates duties in KZT. Built with Python, python-telegram-bot and the Claude API, with per-user prepaid billing.
 
 Бот закрывает рутину декларанта: перевод китайских документов, подбор кодов ТН ВЭД, описание товара для графы 31, сверку пакета документов и черновика ДТ, расчёт платежей по курсу НБ РК. Работает в продакшене на VPS в Docker, с платным доступом по балансу в тенге.
