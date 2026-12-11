@@ -71,7 +71,7 @@ cp .env.example .env          # TELEGRAM_BOT_TOKEN, ANTHROPIC_API_KEY, ALLOWED_U
 bash deploy/run.sh            # сборка и запуск в защищённом контейнере (без root, read-only, лимиты)
 ```
 
-Откат на прошлую версию: `bash deploy/run.sh --rollback`. Перед каждым запуском скрипт копирует папку `data`.
+Откат на прошлую версию: `bash deploy/run.sh --rollback`. Перед каждым запуском скрипт копирует папку `data` и подбирает лимиты под сервер (CPU до 1,5, память до половины RAM и не больше 1,5 ГБ); задать вручную: `CPUS=1 MEMORY=1024m bash deploy/run.sh`.
 
 Без Docker: `pip install -r requirements.txt && python bot.py` (для WeasyPrint нужны системные библиотеки Pango, см. `Dockerfile`).
 

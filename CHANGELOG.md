@@ -2,6 +2,12 @@
 
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/).
 
+## v1.2.1 (2026-12-11)
+
+### Fixed
+- **The container did not start on a 1-CPU server.** `deploy/run.sh` passed `--cpus 1.5`, which Docker rejects when the server has fewer CPUs. The script now sizes limits to the server: CPU is 1.5 on servers with 2+ cores and the core count otherwise; memory is half of the server's RAM, capped at 1.5 GB. Both can still be set by hand with `CPUS` and `MEMORY`, and the script prints the values it uses.
+- **Rollback kept the wrong image after a failed run.** `run.sh` now saves the image the bot is actually running as `:prev`, not the last one built, so running the script again after an error no longer overwrites the working version.
+
 ## v1.2.0 (2026-12-11)
 
 ### Changed

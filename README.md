@@ -70,7 +70,7 @@ cp .env.example .env          # TELEGRAM_BOT_TOKEN, ANTHROPIC_API_KEY, ALLOWED_U
 bash deploy/run.sh            # build and run in a hardened container (non-root, read-only, limits)
 ```
 
-Roll back to the previous version: `bash deploy/run.sh --rollback`. The script copies the `data` folder before every run.
+Roll back to the previous version: `bash deploy/run.sh --rollback`. The script copies the `data` folder before every run and sizes the container to the server (CPU up to 1.5, memory up to half of RAM and at most 1.5 GB); override with `CPUS=1 MEMORY=1024m bash deploy/run.sh`.
 
 Without Docker: `pip install -r requirements.txt && python bot.py` (WeasyPrint needs the Pango system libraries, see the `Dockerfile`).
 
