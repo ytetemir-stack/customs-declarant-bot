@@ -1,0 +1,11 @@
+# Ruff: линтер и проверка импортов. Запуск локально: `ruff check .`
+target-version = "py312"
+line-length = 120
+
+[lint]
+# pyflakes, pycodestyle, isort, bugbear, pyupgrade
+select = ["F", "E", "W", "I", "B", "UP"]
+ignore = [
+    "E501",  # длинные строки: в боте много длинных текстов сообщений и промптов
+    "B905",  # zip(strict=...): не нужен там, где длины заведомо совпадают
+]

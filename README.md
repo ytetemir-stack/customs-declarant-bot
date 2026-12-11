@@ -2,6 +2,7 @@
 
 **English** · [Русский](README.ru.md)
 
+[![CI](https://github.com/ytetemir-stack/customs-declarant-bot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ytetemir-stack/customs-declarant-bot/actions/workflows/ci.yml)
 [![Telegram](https://img.shields.io/badge/Telegram-@declarantkz__bot-26A5E4?logo=telegram&logoColor=white)](https://t.me/declarantkz_bot)
 
 **Try it:** [@declarantkz_bot](https://t.me/declarantkz_bot)

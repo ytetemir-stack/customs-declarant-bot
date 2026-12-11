@@ -39,7 +39,9 @@ def translation_docx(md: str, title: str) -> bytes:
 
     lines = md.replace("\r", "").split("\n")
     i = 0
-    cells = lambda l: [c.strip() for c in l.strip().strip("|").split("|")]
+    def cells(row: str) -> list[str]:
+        return [c.strip() for c in row.strip().strip("|").split("|")]
+
     while i < len(lines):
         line = lines[i]
         if line.lstrip().startswith("|"):

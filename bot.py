@@ -25,13 +25,11 @@ import html
 import io
 import logging
 import os
-import zipfile
 import re
+import zipfile
 from datetime import datetime, timedelta, timezone
 
 import anthropic
-
-import billing
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, Update
 from telegram.constants import ChatAction
 from telegram.ext import (
@@ -43,8 +41,9 @@ from telegram.ext import (
     filters,
 )
 
-import claude_calls as ai
+import billing
 import calc
+import claude_calls as ai
 import nbrk
 import package
 import reports

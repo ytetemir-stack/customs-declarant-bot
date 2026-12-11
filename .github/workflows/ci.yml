@@ -1,0 +1,54 @@
+name: CI
+
+# Проверки на каждый пуш и pull request: линтер ruff и сборка Docker-образа (образ никуда не публикуется).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Ruff
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ruff
+        run: pip install "ruff==0.16.9"
+      - name: Lint
+        run: ruff check . --output-format=github
+      - name: Check that the code compiles
+        run: python -m py_compile *.py
+
+  docker:
+    name: Docker build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: ci-image:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test (imports and dependencies inside the image)
+        run: >-
+          docker run --rm --read-only --tmpfs /tmp --entrypoint python
+          -e TELEGRAM_BOT_TOKEN=0:ci -e ANTHROPIC_API_KEY=ci -e SECRET_KEY=ci -e DATA_DIR=/tmp
+          ci-image:${{ github.sha }} -c "import billing, calc, claude_calls, files_in, nbrk, package, reports, translation_pdf, bot; print('imports ok')"

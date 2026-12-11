@@ -67,6 +67,7 @@ def office_images(data: bytes) -> list[dict]:
     """Фото, вставленные в Excel (.xlsx) или Word (.docx): товары в спецификации, этикетки, шильдики.
     Возвращает image-блоки. Мелкие значки и логотипы (меньше 120 px) пропускаем."""
     import zipfile
+
     from PIL import Image
     out = []
     try:
@@ -103,7 +104,9 @@ def _with_images(text_block: dict, data: bytes, name: str) -> list[dict]:
 
 def file_to_blocks(data: bytes, name: str, mime: str) -> list[dict]:
     n = name.lower()
-    b64 = lambda: base64.standard_b64encode(data).decode()
+    def b64() -> str:
+        return base64.standard_b64encode(data).decode()
+
     if mime.startswith("image/") or n.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif")):
         media = mime if mime in IMAGE_TYPES else "image/jpeg"
         small = shrink_image(data)
