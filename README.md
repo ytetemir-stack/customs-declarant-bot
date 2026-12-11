@@ -45,7 +45,7 @@ Telegram ──► bot.py ──────────────┬──►
               queues, account)    ├──► claude_calls.py  Claude requests: translation, HS codes, box 31, declarations
                                   │                      (web_search + strict response schema)
                                   ├──► calc.py          duty arithmetic (no LLM involved)
-                                  ├──► nbrk.py          National Bank rates, cached
+                                  ├──► nbk_rates.py     National Bank rates via the nbrk package (PyPI)
                                   ├──► translation_pdf.py  HTML sanitizing and translation PDF layout
                                   ├──► reports.py       Excel/PDF/Word reports
                                   └──► billing.py       SQLite: balances, charges, /stats, daily report

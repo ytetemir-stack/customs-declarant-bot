@@ -6,7 +6,7 @@
 import re
 from datetime import date
 
-import nbrk
+import nbk_rates
 
 
 def _rate(rates: dict, cur: str) -> float:
@@ -23,8 +23,8 @@ def _r2(x: float) -> float:
 
 
 async def compute_payments(params: dict) -> dict:
-    d = nbrk.parse_date(params.get("calc_date") or "") or date.today()
-    rate_date, rates = await nbrk.get_rates_latest(d)
+    d = nbk_rates.parse_date(params.get("calc_date") or "") or date.today()
+    rate_date, rates = await nbk_rates.get_rates_latest(d)
 
     rows, totals = [], {"tv": 0.0, "duty": 0.0, "excise": 0.0, "vat": 0.0}
     for it in params["items"]:
@@ -118,7 +118,7 @@ def _num(s: str) -> float | None:
 
 async def enrich_dtfill(data: dict) -> dict:
     """Добавляет к данным ДТ курс (гр. 23) и стоимость в тенге по инвойсу (ориентир для гр. 45)."""
-    rate_date, rates = await nbrk.get_rates_latest()
+    rate_date, rates = await nbk_rates.get_rates_latest()
     curs = {it["g42_currency"].upper() for it in data["items"] if it.get("g42_currency")}
     for it in data["items"]:
         price, cur = _num(it.get("g42")), (it.get("g42_currency") or "").upper()

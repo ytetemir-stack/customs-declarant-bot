@@ -1,17 +1,13 @@
-"""Официальные курсы Национального Банка Республики Казахстан (nationalbank.kz)."""
+"""Курсы НБ РК для бота: загрузка через пакет nbrk (PyPI), здесь — форматирование сообщений и разбор дат."""
 
 import re
-import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta
 
-import httpx
+import nbrk
 
-URL = "https://nationalbank.kz/rss/get_rates.cfm?fdate={d}"
 MAIN = ["USD", "EUR", "CNY", "JPY", "RUB"]
 NAMES = {"USD": "Доллар США", "EUR": "Евро", "CNY": "Китайский юань", "JPY": "Японская иена", "RUB": "Российский рубль"}
 FLAGS = {"USD": "🇺🇸", "EUR": "🇪🇺", "CNY": "🇨🇳", "JPY": "🇯🇵", "RUB": "🇷🇺"}
-
-_cache: dict[str, dict] = {}
 
 
 def parse_date(text: str) -> date | None:
@@ -29,50 +25,32 @@ def parse_date(text: str) -> date | None:
     return None
 
 
-def parse_xml(text: str) -> dict:
-    root = ET.fromstring(text)
-    out = {}
-    for it in root.iter("item"):
-        code = (it.findtext("title") or "").strip().upper()
-        try:
-            value = float((it.findtext("description") or "").replace(",", "."))
-            quant = float(it.findtext("quant") or 1) or 1
-        except ValueError:
-            continue
-        change = (it.findtext("change") or "").strip()
-        out[code] = {
-            "name": (it.findtext("fullname") or code).strip().capitalize(),
-            "value": value,          # тенге за quant единиц
-            "quant": quant,
-            "per_unit": value / quant,  # тенге за 1 единицу
-            "change": change,
+def _as_dict(r: nbrk.Rates) -> dict:
+    """Курсы пакета nbrk в формате, с которым работает бот (float)."""
+    return {
+        x.code: {
+            "name": x.name,
+            "value": float(x.value),  # тенге за quant единиц
+            "quant": float(x.quant),
+            "per_unit": float(x.per_unit),  # тенге за 1 единицу
+            "change": f"{x.change:+}" if x.change else "0",
         }
-    return out
+        for x in r
+    }
 
 
 async def get_rates(d: date) -> dict:
     """Курсы на дату. {} — если на эту дату курс ещё не установлен."""
-    key = d.strftime("%d.%m.%Y")
-    if key in _cache:
-        return _cache[key]
-    async with httpx.AsyncClient(timeout=20) as client:
-        r = await client.get(URL.format(d=key))
-        r.raise_for_status()
-    rates = parse_xml(r.text)
-    if rates and d <= date.today():
-        _cache[key] = rates  # прошлые курсы не меняются
-    return rates
+    return _as_dict(await nbrk.arates(d))
 
 
 async def get_rates_latest(d: date | None = None) -> tuple[date, dict]:
     """Курсы на дату, а если на неё ещё нет — на ближайшую предыдущую (до 7 дней назад)."""
-    d = d or date.today()
-    for back in range(8):
-        cur = d - timedelta(days=back)
-        rates = await get_rates(cur)
-        if rates:
-            return cur, rates
-    raise RuntimeError("Нацбанк не вернул курсы. Попробуйте позже.")
+    try:
+        r = await nbrk.alatest(d or date.today())
+    except nbrk.NBRKError as e:
+        raise RuntimeError("Нацбанк не вернул курсы. Попробуйте позже.") from e
+    return r.date, _as_dict(r)
 
 
 def fmt_rate(code: str, r: dict) -> str:
@@ -80,7 +58,7 @@ def fmt_rate(code: str, r: dict) -> str:
     unit = f"{q} {code}" if q != 1 else f"1 {code}"
     ch = ""
     if r["change"] and r["change"] not in ("0", "0.00", "+0.00"):
-        ch = f"  ({'▲' if r['change'].startswith('+') else '▼'} {r['change'].lstrip('+')})"
+        ch = f"  ({'▲' if r['change'].startswith('+') else '▼'} {r['change'].lstrip('+-')})"
     return f"{FLAGS.get(code, '•')} {NAMES.get(code, r['name'])}: {unit} = {r['value']:.2f} ₸{ch}"
 
 

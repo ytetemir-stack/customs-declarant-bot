@@ -51,4 +51,4 @@ jobs:
         run: >-
           docker run --rm --read-only --tmpfs /tmp --entrypoint python
           -e TELEGRAM_BOT_TOKEN=0:ci -e ANTHROPIC_API_KEY=ci -e SECRET_KEY=ci -e DATA_DIR=/tmp
-          ci-image:${{ github.sha }} -c "import billing, calc, claude_calls, files_in, nbrk, package, reports, translation_pdf, bot; print('imports ok')"
+          ci-image:${{ github.sha }} -c "import billing, calc, claude_calls, files_in, nbk_rates, package, reports, translation_pdf, bot; print('imports ok')"

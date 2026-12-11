@@ -46,7 +46,7 @@ Telegram ──► bot.py ──────────────┬──►
               очереди, кабинет)   ├──► claude_calls.py  запросы к Claude: перевод, ТН ВЭД, графа 31, ДТ
                                   │                      (web_search + строгая схема ответа)
                                   ├──► calc.py          арифметика платежей (без нейросети)
-                                  ├──► nbrk.py          курсы НБ РК, кэш
+                                  ├──► nbk_rates.py     курсы НБ РК через пакет nbrk (PyPI)
                                   ├──► translation_pdf.py  санитизация HTML и вёрстка перевода в PDF
                                   ├──► reports.py       Excel/PDF/Word-отчёты
                                   └──► billing.py       SQLite: баланс, списание, /stats, ежедневный отчёт

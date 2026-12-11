@@ -7,3 +7,4 @@ fpdf2>=2.8
 pypdf>=6
 pillow>=11
 weasyprint>=66
+nbrk>=0.1,<1

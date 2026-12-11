@@ -47,7 +47,7 @@ from telegram.ext import (
 import billing
 import calc
 import claude_calls as ai
-import nbrk
+import nbk_rates
 import package
 import reports
 import security
@@ -631,13 +631,13 @@ _on_format_locked = one_at_a_time(_on_format)
 
 async def show_rates(update: Update, ctx: ContextTypes.DEFAULT_TYPE, d=None, all_codes: bool = False) -> None:
     try:
-        got, rates = await nbrk.get_rates_latest(d)
+        got, rates = await nbk_rates.get_rates_latest(d)
     except Exception as e:  # noqa: BLE001
         log.warning("NBRK error: %s", e)
         return await update.effective_message.reply_text("Не удалось получить курсы с сайта Нацбанка. Попробуйте позже.")
     ctx.user_data["rates_date"] = got
     codes = sorted(rates) if all_codes else None
-    text = nbrk.rates_message(got, rates, codes)
+    text = nbk_rates.rates_message(got, rates, codes)
     if d and got != d:
         text += f"\n\n⚠️ На {d:%d.%m.%Y} курс ещё не установлен — показан последний доступный."
     text += "\n\nДругая дата — напишите её (например, 05.12.2026). Пересчёт — напишите сумму: «1500 CNY»."
@@ -656,7 +656,7 @@ async def on_rates_btn(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def cmd_kurs(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     ctx.user_data["mode"] = "rates"
-    d = nbrk.parse_date(" ".join(ctx.args)) if ctx.args else None
+    d = nbk_rates.parse_date(" ".join(ctx.args)) if ctx.args else None
     if ctx.args and not d:
         return await update.effective_message.reply_text("Дата в формате ДД.ММ.ГГГГ, например: /kurs 05.12.2026")
     await show_rates(update, ctx, d)
@@ -668,7 +668,7 @@ async def rates_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text: str) 
     if m:
         amount = float(re.sub(r"\s", "", m.group(1)).replace(",", "."))
         code = m.group(2).upper()
-        got, rates = await nbrk.get_rates_latest(ctx.user_data.get("rates_date"))
+        got, rates = await nbk_rates.get_rates_latest(ctx.user_data.get("rates_date"))
         if code not in rates:
             return await update.effective_message.reply_text(f"Нет курса для {code}.")
         kzt = amount * rates[code]["per_unit"]
@@ -676,7 +676,7 @@ async def rates_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text: str) 
         return await update.effective_message.reply_text(
             f"{amt} {code} = {calc.money(kzt)}\n(курс НБ РК на {got:%d.%m.%Y}: 1 {code} = {rates[code]['per_unit']:.4f} ₸)"
         )
-    d = nbrk.parse_date(text)
+    d = nbk_rates.parse_date(text)
     if d:
         return await show_rates(update, ctx, d)
     await update.effective_message.reply_text("Напишите дату (05.12.2026) или сумму с валютой (1500 CNY).")
@@ -1241,7 +1241,7 @@ async def cmd_report(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         since = (now - timedelta(days=int(arg) - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
         until, title = now, f"Отчёт за {arg} дн. ({since:%d.%m}–{now:%d.%m.%Y})"
     elif arg:
-        d = nbrk.parse_date(arg)
+        d = nbk_rates.parse_date(arg)
         if not d:
             return await update.effective_message.reply_text("Формат: /report, /report 7 или /report 05.12.2026")
         since = datetime(d.year, d.month, d.day, tzinfo=TZ)

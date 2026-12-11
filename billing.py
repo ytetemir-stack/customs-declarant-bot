@@ -22,7 +22,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date
 
-import nbrk
+import nbk_rates
 
 log = logging.getLogger("customs-bot")
 
@@ -259,7 +259,7 @@ async def usd_kzt() -> float:
     if today in _rate_cache:
         return _rate_cache[today]
     try:
-        _, rates = await nbrk.get_rates_latest(today)
+        _, rates = await nbk_rates.get_rates_latest(today)
         rate = rates["USD"]["per_unit"]
     except Exception as e:  # noqa: BLE001
         log.warning("USD rate fallback: %s", e)
