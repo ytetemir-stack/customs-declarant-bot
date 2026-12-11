@@ -8,6 +8,20 @@ from docx import Document
 
 IMAGE_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
 MAX_IMAGE_SIDE = 1600  # длинная сторона фото, px: меньше токенов, текст документов читается так же
+MAX_TEXT_CHARS = 300_000  # текста из одного файла (Excel, Word, TXT): больше — обрезаем, чтобы запрос не стоил как книга
+
+# защита от «бомб»-картинок: фото больше ~100 Мпикс Pillow не откроет (обычный скан — 10–30 Мпикс)
+try:
+    from PIL import Image as _Image
+    _Image.MAX_IMAGE_PIXELS = 50_000_000
+except ImportError:  # pragma: no cover
+    pass
+
+
+def _cut(text: str) -> str:
+    if len(text) <= MAX_TEXT_CHARS:
+        return text
+    return text[:MAX_TEXT_CHARS] + f"\n\n[… файл обрезан: прочитаны первые {MAX_TEXT_CHARS:,} символов]".replace(",", " ")
 
 
 def shrink_image(data: bytes) -> bytes | None:
@@ -116,10 +130,10 @@ def file_to_blocks(data: bytes, name: str, mime: str) -> list[dict]:
     if n.endswith(".pdf") or mime == "application/pdf":
         return [{"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": b64()}}]
     if n.endswith((".xlsx", ".xlsm", ".xls", ".csv")):
-        block = {"type": "text", "text": f"Файл «{name}» (таблица):\n{excel_to_text(data, name)}"}
+        block = {"type": "text", "text": f"Файл «{name}» (таблица):\n{_cut(excel_to_text(data, name))}"}
         return _with_images(block, data, name) if n.endswith((".xlsx", ".xlsm")) else [block]
     if n.endswith(".docx"):
-        return _with_images({"type": "text", "text": f"Файл «{name}» (Word):\n{docx_to_text(data)}"}, data, name)
+        return _with_images({"type": "text", "text": f"Файл «{name}» (Word):\n{_cut(docx_to_text(data))}"}, data, name)
     if n.endswith(".txt") or mime.startswith("text/"):
-        return [{"type": "text", "text": f"Файл «{name}»:\n{data.decode('utf-8', errors='replace')}"}]
+        return [{"type": "text", "text": f"Файл «{name}»:\n{_cut(data.decode('utf-8', errors='replace'))}"}]
     raise ValueError("Этот формат не поддерживается. Пришлите фото, PDF, Excel, Word или TXT.")
