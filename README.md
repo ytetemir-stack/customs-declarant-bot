@@ -3,6 +3,7 @@
 **English** · [Русский](README.ru.md)
 
 [![CI](https://github.com/ytetemir-stack/customs-declarant-bot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ytetemir-stack/customs-declarant-bot/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ytetemir-stack/customs-declarant-bot)](https://github.com/ytetemir-stack/customs-declarant-bot/releases)
 [![Telegram](https://img.shields.io/badge/Telegram-@declarantkz__bot-26A5E4?logo=telegram&logoColor=white)](https://t.me/declarantkz_bot)
 
 **Try it:** [@declarantkz_bot](https://t.me/declarantkz_bot)
@@ -78,6 +79,8 @@ All environment variables are described in [.env.example](.env.example).
 ## Admin commands
 
 `/add ID amount` top up a balance · `/user ID` a client and their transactions · `/users` all clients · `/stats [days]` API spend, revenue, profit · `/report` daily report (also sent automatically at `REPORT_TIME`) · `/block ID` block a user · `/unblock ID` unblock · `/blocked` list.
+
+Release history: [CHANGELOG.md](CHANGELOG.md).
 
 ## Disclaimer
 

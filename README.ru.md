@@ -3,6 +3,7 @@
 [English](README.md) · **Русский**
 
 [![CI](https://github.com/ytetemir-stack/customs-declarant-bot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ytetemir-stack/customs-declarant-bot/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ytetemir-stack/customs-declarant-bot)](https://github.com/ytetemir-stack/customs-declarant-bot/releases)
 [![Telegram](https://img.shields.io/badge/Telegram-@declarantkz__bot-26A5E4?logo=telegram&logoColor=white)](https://t.me/declarantkz_bot)
 
 **Попробовать:** [@declarantkz_bot](https://t.me/declarantkz_bot)
@@ -79,6 +80,8 @@ bash deploy/run.sh            # сборка и запуск в защищённ
 ## Команды администратора
 
 `/add ID сумма` пополнить баланс · `/user ID` клиент и его операции · `/users` все клиенты · `/stats [дней]` расход на API, выручка, прибыль · `/report` отчёт за день (также приходит автоматически в `REPORT_TIME`) · `/block ID` заблокировать · `/unblock ID` разблокировать · `/blocked` список.
+
+История версий: [CHANGELOG.md](CHANGELOG.md).
 
 ## Дисклеймер
 
