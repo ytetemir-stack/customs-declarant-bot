@@ -58,6 +58,7 @@ Design decisions worth noting:
 - **Usage-based billing.** Actual token and search usage from each API response is converted to KZT at the NBK dollar rate, multiplied by a markup and charged to the user's balance. Failed requests are not charged.
 - **Safe rendering.** Model-generated HTML goes through a tag and attribute allowlist before it is rendered to PDF.
 - **Size limits.** Photos are downscaled to 1600 px and document packages are split to fit the API request limit.
+- **Abuse protection** (`security.py`): rate limiting with auto-block and an owner alert, a persistent block list, one Claude job per user plus a global cap on parallel requests, ZIP-bomb and huge-image guards, and tokens and keys redacted from logs. The container runs as non-root with a read-only filesystem and memory/CPU limits.
 
 ## Quick start
 
@@ -65,10 +66,10 @@ Design decisions worth noting:
 git clone https://github.com/ytetemir-stack/customs-declarant-bot.git
 cd customs-declarant-bot
 cp .env.example .env          # TELEGRAM_BOT_TOKEN, ANTHROPIC_API_KEY, ALLOWED_USERS
-docker build -t translator-bot .
-docker run -d --name translator-bot --restart always \
-  --env-file .env -v "$PWD/data:/app/data" translator-bot
+bash deploy/run.sh            # build and run in a hardened container (non-root, read-only, limits)
 ```
+
+Roll back to the previous version: `bash deploy/run.sh --rollback`. The script copies the `data` folder before every run.
 
 Without Docker: `pip install -r requirements.txt && python bot.py` (WeasyPrint needs the Pango system libraries, see the `Dockerfile`).
 
@@ -76,7 +77,7 @@ All environment variables are described in [.env.example](.env.example).
 
 ## Admin commands
 
-`/add ID amount` top up a balance · `/user ID` a client and their transactions · `/users` all clients · `/stats [days]` API spend, revenue, profit · `/report` daily report (also sent automatically at `REPORT_TIME`).
+`/add ID amount` top up a balance · `/user ID` a client and their transactions · `/users` all clients · `/stats [days]` API spend, revenue, profit · `/report` daily report (also sent automatically at `REPORT_TIME`) · `/block ID` block a user · `/unblock ID` unblock · `/blocked` list.
 
 ## Disclaimer
 

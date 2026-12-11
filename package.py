@@ -12,6 +12,10 @@ from pypdf import PdfReader, PdfWriter
 from files_in import IMAGE_TYPES, file_to_blocks
 
 MAX_REQUEST_MB = 28  # запас до лимита Claude API на размер запроса (32 МБ)
+# защита от ZIP-бомб: архив, который распаковывается в гигабайты, не открываем
+ZIP_MAX_FILES = 100
+ZIP_MAX_TOTAL_MB = 150
+ZIP_MAX_RATIO = 100  # во сколько раз файл может быть больше сжатого (обычные документы — до 10–20)
 IMG_EXT = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff")
 OFFICE_EXT = (".docx", ".xlsx", ".xlsm", ".xls", ".csv", ".txt")
 
@@ -32,12 +36,22 @@ def expand(files: list[dict]) -> list[dict]:
     for f in files:
         if f["name"].lower().endswith(".zip"):
             with zipfile.ZipFile(io.BytesIO(f["data"])) as z:
-                for info in z.infolist():
+                infos = [i for i in z.infolist() if not i.is_dir()]
+                if len(infos) > ZIP_MAX_FILES:
+                    raise ValueError(f"В архиве больше {ZIP_MAX_FILES} файлов — разделите его на части.")
+                if sum(i.file_size for i in infos) > ZIP_MAX_TOTAL_MB * 1024 * 1024:
+                    raise ValueError(f"Архив распаковывается больше чем в {ZIP_MAX_TOTAL_MB} МБ — разделите его на части.")
+                for info in infos:
                     path = _zip_name(info)
                     name = os.path.basename(path)
-                    if info.is_dir() or not name or name.startswith(".") or "__MACOSX" in path:
+                    if not name or name.startswith(".") or "__MACOSX" in path:
                         continue
-                    out.append({"name": name, "mime": "", "data": z.read(info)})
+                    if info.file_size > max(info.compress_size, 1) * ZIP_MAX_RATIO and info.file_size > 10 * 1024 * 1024:
+                        raise ValueError(f"Файл «{name}» в архиве подозрительно сильно сжат — архив не открываю.")
+                    data = z.read(info)
+                    if len(data) > info.file_size:  # заголовок архива соврал о размере
+                        raise ValueError("Архив повреждён.")
+                    out.append({"name": name, "mime": "", "data": data})
         else:
             out.append(f)
     return out

@@ -28,16 +28,19 @@ import os
 import re
 import zipfile
 from datetime import datetime, timedelta, timezone
+from functools import wraps
 
 import anthropic
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, Update
 from telegram.constants import ChatAction
 from telegram.ext import (
     Application,
+    ApplicationHandlerStop,
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
     MessageHandler,
+    TypeHandler,
     filters,
 )
 
@@ -47,13 +50,14 @@ import claude_calls as ai
 import nbrk
 import package
 import reports
+import security
 from files_in import file_to_blocks
 from translation_pdf import translation_pdf
 
-logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.INFO)
+# токен бота и ключ Claude вырезаются из всех строк лога, включая трейсбеки
+security.setup_logging("%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("customs-bot")
 logging.getLogger("fontTools").setLevel(logging.WARNING)  # шрифты PDF
-logging.getLogger("httpx").setLevel(logging.WARNING)
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 DEFAULT_LANG = os.environ.get("TARGET_LANG", "русский")
@@ -62,6 +66,8 @@ SUPPORT = os.environ.get("SUPPORT_USERNAME", "ytetemir").strip().lstrip("@")  # 
 REPORT_TIME = os.environ.get("REPORT_TIME", "21:00").strip()
 TZ = timezone(timedelta(hours=float(os.environ.get("TZ_OFFSET", "5"))))
 MAX_FILE_MB = 20  # лимит Telegram Bot API на скачивание файлов
+MAX_PENDING_ITEMS = 30     # сколько файлов/сообщений можно накопить в одном запросе (ТН ВЭД, графа 31, ДТ…)
+MAX_REQUEST_MB = 28        # примерный объём данных одного запроса к Claude (лимит API — 32 МБ)
 
 BTN_TRANSLATE = "📄 Перевод PDF"
 BTN_TRANSLATE_PRO = "🔍 Перевод + анализ"
@@ -287,6 +293,78 @@ async def keep_typing(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int, action=ChatA
         pass
 
 
+# ================================================================ защита
+
+async def notify_admins(bot_, text: str) -> None:
+    for a in billing.ADMINS:
+        try:
+            await bot_.send_message(a, text, parse_mode="HTML")
+        except Exception as e:  # noqa: BLE001
+            log.warning("Notify admin %s failed: %s", a, e)
+
+
+async def gate(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Срабатывает раньше всех обработчиков: группы и каналы, блок-лист, антифлуд.
+    Если запрос отклонён — дальше он не идёт (ApplicationHandlerStop)."""
+    u = update.effective_user
+    chat = update.effective_chat
+    if not u or not chat or chat.type != "private":
+        raise ApplicationHandlerStop  # бот работает только в личных сообщениях
+    if billing.is_admin(u.id):
+        return
+    if security.is_blocked(u.id):
+        if update.callback_query:
+            try:
+                await update.callback_query.answer()
+            except Exception:  # noqa: BLE001
+                pass
+        raise ApplicationHandlerStop
+    msg = update.effective_message
+    rc = security.rate_check(u.id, msg.media_group_id if msg and not update.callback_query else None)
+    if rc == "ok":
+        return
+    if update.callback_query:
+        try:
+            await update.callback_query.answer("Слишком часто, подождите минуту")
+        except Exception:  # noqa: BLE001
+            pass
+    if rc == "slow" and msg:
+        await ctx.bot.send_message(chat.id, "⏳ Слишком много сообщений подряд. Подождите минуту, пожалуйста.")
+    elif rc == "block":
+        await ctx.bot.send_message(
+            chat.id, f"⛔ Бот временно не отвечает вам {security.AUTOBLOCK_MIN} мин из-за слишком частых сообщений.")
+        who = html.escape(f"@{u.username}" if u.username else (u.full_name or ""))
+        await notify_admins(ctx.bot, f"⛔ Автоблок на {security.AUTOBLOCK_MIN} мин за флуд: <code>{u.id}</code> {who}\n"
+                                     f"Заблокировать навсегда: /block {u.id}")
+        log.warning("Auto-block for flood: %s", u.id)
+    raise ApplicationHandlerStop
+
+
+def one_at_a_time(fn):
+    """Одна задача Claude на человека и общий лимит параллельных запросов (AI_PARALLEL).
+    Проверка идёт до списания и до запуска: ничего не теряется и не оплачивается."""
+    @wraps(fn)
+    async def wrapper(update: Update, ctx: ContextTypes.DEFAULT_TYPE, *args, **kwargs):
+        uid = update.effective_user.id
+        if not security.try_lock(uid):
+            text = "⏳ Ещё обрабатываю ваш прошлый запрос. Дождитесь ответа и пришлите снова."
+            if update.callback_query:
+                try:
+                    return await update.callback_query.answer(text, show_alert=True)
+                except Exception:  # noqa: BLE001
+                    pass
+            return await ctx.bot.send_message(update.effective_chat.id, text)
+        try:
+            if security.queue_full():
+                await ctx.bot.send_message(update.effective_chat.id,
+                                           "🕐 Сейчас много запросов — ваш в очереди, начну сразу, как освободится место.")
+            async with security.ai_slot():
+                return await fn(update, ctx, *args, **kwargs)
+        finally:
+            security.release(uid)
+    return wrapper
+
+
 def api_error_text(e: Exception) -> str:
     if isinstance(e, anthropic.RateLimitError):
         return "Слишком много запросов. Попробуйте через минуту."
@@ -304,7 +382,7 @@ def api_error_text(e: Exception) -> str:
     if isinstance(e, (ValueError, RuntimeError)):
         return f"⚠️ {e}"
     log.exception("Unexpected error", exc_info=e)
-    return f"Ошибка: {e}"
+    return "Что-то пошло не так. Попробуйте ещё раз; если повторится — напишите владельцу."
 
 
 def describe(msg) -> dict | None:
@@ -324,16 +402,33 @@ async def load_blocks(ctx: ContextTypes.DEFAULT_TYPE, files: list[dict]) -> list
             raise ValueError(f"Файл больше {MAX_FILE_MB} МБ — Telegram не даёт боту его скачать.")
         tg_file = await ctx.bot.get_file(f["file_id"])
         data = bytes(await tg_file.download_as_bytearray())
-        if f["name"].lower().endswith(".zip"):
-            for inner in package.expand([{"name": f["name"], "mime": "", "data": data}]):
-                try:
-                    blocks.append({"type": "text", "text": f"=== Файл «{inner['name']}» ==="})
-                    blocks += file_to_blocks(inner["data"], inner["name"], inner["mime"])
-                except ValueError:
-                    blocks.append({"type": "text", "text": "(формат не читается)"})
-        else:
-            blocks += file_to_blocks(data, f["name"], f["mime"])
+        # разбор файлов (Excel, Word, фото, ZIP) — в отдельном потоке, чтобы бот не замирал для остальных
+        blocks += await asyncio.to_thread(_file_blocks, data, f["name"], f["mime"])
     return blocks
+
+
+def _file_blocks(data: bytes, name: str, mime: str) -> list[dict]:
+    if not name.lower().endswith(".zip"):
+        return file_to_blocks(data, name, mime)
+    blocks = []
+    for inner in package.expand([{"name": name, "mime": "", "data": data}]):
+        try:
+            blocks.append({"type": "text", "text": f"=== Файл «{inner['name']}» ==="})
+            blocks += file_to_blocks(inner["data"], inner["name"], inner["mime"])
+        except ValueError:
+            blocks.append({"type": "text", "text": "(формат не читается)"})
+    return blocks
+
+
+def blocks_size(blocks: list[dict]) -> int:
+    """Примерный объём content-блоков в байтах (base64 файлов + текст)."""
+    n = 0
+    for b in blocks:
+        if b.get("type") == "text":
+            n += len(b["text"].encode())
+        else:
+            n += len(b.get("source", {}).get("data", ""))
+    return n
 
 
 def html_to_text(h: str) -> str:
@@ -353,6 +448,7 @@ def base_name(files: list[dict]) -> str:
 
 # ================================================================ перевод
 
+@one_at_a_time
 async def do_translate(update: Update, ctx: ContextTypes.DEFAULT_TYPE, files: list, caption: str,
                        analysis: bool = False) -> None:
     if not await need_funds(update):
@@ -362,6 +458,8 @@ async def do_translate(update: Update, ctx: ContextTypes.DEFAULT_TYPE, files: li
     typing = asyncio.create_task(keep_typing(ctx, chat_id))
     try:
         blocks = await load_blocks(ctx, files)
+        if blocks_size(blocks) > MAX_REQUEST_MB * 1024 * 1024:
+            raise ValueError("Файл слишком большой для одного запроса. Разделите его на части.")
         lang = ctx.user_data.get("lang", DEFAULT_LANG)
         action = "Перевод + анализ" if analysis else "Перевод PDF"
         async with billing.charge(update.effective_user, action) as ch:
@@ -408,7 +506,14 @@ async def queue(update: Update, ctx: ContextTypes.DEFAULT_TYPE, blocks: list[dic
     pend = ctx.user_data.get("pending")
     if not pend or pend["kind"] != kind:
         pend = ctx.user_data["pending"] = {"blocks": [], "label": label, "kind": kind}
+    if pend.get("items", 0) >= MAX_PENDING_ITEMS or \
+            blocks_size(pend["blocks"]) + blocks_size(blocks) > MAX_REQUEST_MB * 1024 * 1024:
+        return await update.effective_message.reply_text(
+            "⚠️ Для одного запроса данных уже достаточно — больше не помещается. "
+            "Выберите формат отчёта для уже присланного, а остальное пришлите следующим запросом.",
+            reply_markup=FORMAT_KB)
     pend["blocks"] += blocks
+    pend["items"] = pend.get("items", 0) + 1
     ctx.user_data["pending_ts"] = datetime.now()
     added = len(pend["blocks"]) > len(blocks)
     await update.effective_message.reply_text(
@@ -453,6 +558,12 @@ async def _run_kind(kind: str, blocks: list[dict]):
 
 
 async def on_format(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.callback_query.data == "fmt:cancel":
+        return await _on_format(update, ctx)
+    return await _on_format_locked(update, ctx)
+
+
+async def _on_format(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     q = update.callback_query
     await q.answer()
     fmt = q.data.split(":", 1)[1]
@@ -511,6 +622,9 @@ async def on_format(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await status.edit_text(api_error_text(e))
     finally:
         typing.cancel()
+
+
+_on_format_locked = one_at_a_time(_on_format)
 
 
 # ================================================================ курсы НБ РК
@@ -615,6 +729,12 @@ async def pkg_add(update: Update, ctx: ContextTypes.DEFAULT_TYPE, f: dict) -> No
 
 
 async def on_pkg(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.callback_query.data == "pkg:clear":
+        return await _on_pkg(update, ctx)
+    return await _on_pkg_locked(update, ctx)
+
+
+async def _on_pkg(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     q = update.callback_query
     await q.answer()
     action = q.data.split(":", 1)[1]
@@ -684,6 +804,9 @@ async def on_pkg(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await status.edit_text(api_error_text(e))
     finally:
         typing.cancel()
+
+
+_on_pkg_locked = one_at_a_time(_on_pkg)
 
 
 ALBUMS: dict[str, dict] = {}  # несколько фото одним альбомом обрабатываем вместе
@@ -786,13 +909,18 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         return await update.effective_message.reply_text(
             "Пришлите документ для перевода или выберите действие в меню.", reply_markup=MENU
         )
+    await translate_text(update, ctx, text, mode == "translate_pro")
+
+
+@one_at_a_time
+async def translate_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text: str, analysis: bool) -> None:
     if not await need_funds(update):
         return
     status = await update.effective_message.reply_text("Перевожу текст…")
     try:
         async with billing.charge(update.effective_user, "Перевод текста") as ch:
             res = await ai.translate([{"type": "text", "text": f"Текст документа:\n{text}"}],
-                                     ctx.user_data.get("lang", DEFAULT_LANG), "", mode == "translate_pro")
+                                     ctx.user_data.get("lang", DEFAULT_LANG), "", analysis)
         out = res["translation"]
         for k in range(0, len(out), 4000):
             await update.effective_message.reply_text(out[k:k + 4000])
@@ -847,7 +975,8 @@ ADMIN_HELP = (
     "/user ID — баланс и последние операции клиента (можно @username)\n"
     "/users — список клиентов с балансами\n"
     "/stats [дней] — расход на Claude, выручка и прибыль (по умолчанию 30 дней)\n"
-    "/report [дней или дата] — отчёт по клиентам: кто что делал и сколько потратил (каждый день приходит сам)"
+    "/report [дней или дата] — отчёт по клиентам: кто что делал и сколько потратил (каждый день приходит сам)\n"
+    "/block ID [причина] — заблокировать пользователя навсегда, /unblock ID — разблокировать, /blocked — список"
 )
 
 
@@ -887,6 +1016,47 @@ async def cmd_add(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                                        reply_markup=MENU)
         except Exception:  # noqa: BLE001 — клиент ещё не запускал бота
             await update.effective_message.reply_text("(Клиенту не удалось отправить уведомление — он ещё не запускал бота.)")
+
+
+def _target_id(arg: str) -> int | None:
+    row = billing.find_user(arg)
+    if row is not None:
+        return row["id"]
+    return int(arg) if arg.lstrip("-").isdigit() else None
+
+
+async def cmd_block(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await admin_only(update):
+        return
+    uid = _target_id(ctx.args[0]) if ctx.args else None
+    if uid is None:
+        return await update.effective_message.reply_text("Формат: /block ID [причина] (ID или @username)")
+    if billing.is_admin(uid):
+        return await update.effective_message.reply_text("Администратора заблокировать нельзя.")
+    security.block(uid, " ".join(ctx.args[1:]))
+    log.warning("Blocked by admin: %s", uid)
+    await update.effective_message.reply_text(f"⛔ Пользователь {uid} заблокирован. Бот не будет ему отвечать. "
+                                              f"Разблокировать: /unblock {uid}")
+
+
+async def cmd_unblock(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await admin_only(update):
+        return
+    uid = _target_id(ctx.args[0]) if ctx.args else None
+    if uid is None:
+        return await update.effective_message.reply_text("Формат: /unblock ID")
+    security.unblock(uid)
+    await update.effective_message.reply_text(f"✅ Пользователь {uid} разблокирован (снят и временный автоблок).")
+
+
+async def cmd_blocked(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await admin_only(update):
+        return
+    rows = security.blocked_list()
+    if not rows:
+        return await update.effective_message.reply_text("Заблокированных нет.")
+    lines = [f"{uid} — с {datetime.fromtimestamp(ts):%d.%m.%Y}" + (f" ({note})" if note else "") for uid, ts, note in rows]
+    await send_long(ctx.bot, update.effective_chat.id, "⛔ Заблокированы:\n" + "\n".join(lines))
 
 
 async def cmd_user(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -979,6 +1149,7 @@ async def cleanup_memory(app: Application) -> None:
                 ud.pop("last_translation", None)
                 ud.pop("last_translation_ts", None)
                 freed += 1
+        security.cleanup()
         if freed:
             log.info("Cleanup: freed %s stale items", freed)
 
@@ -1097,7 +1268,9 @@ async def post_stop(app: Application) -> None:
 
 def main() -> None:
     billing.init_db()
+    security.init_blocklist(billing.DB_PATH)
     app = Application.builder().token(BOT_TOKEN).concurrent_updates(True).post_init(post_init).post_stop(post_stop).build()
+    app.add_handler(TypeHandler(Update, gate), group=-1)  # антифлуд и блок-лист — раньше всех обработчиков
     app.add_handler(CommandHandler(["start", "menu"], cmd_start))
     app.add_handler(CommandHandler("help", cmd_help))
     app.add_handler(CommandHandler("lang", cmd_lang))
@@ -1109,6 +1282,9 @@ def main() -> None:
     app.add_handler(CommandHandler("users", cmd_users))
     app.add_handler(CommandHandler("stats", cmd_stats))
     app.add_handler(CommandHandler("report", cmd_report))
+    app.add_handler(CommandHandler("block", cmd_block))
+    app.add_handler(CommandHandler("unblock", cmd_unblock))
+    app.add_handler(CommandHandler("blocked", cmd_blocked))
     app.add_handler(CallbackQueryHandler(on_cabinet_btn, pattern=r"^cab:(pay|hist)$"))
     app.add_handler(CallbackQueryHandler(on_rates_btn, pattern=r"^rates:(prev|all)$"))
     app.add_handler(CallbackQueryHandler(on_format, pattern=r"^fmt:"))
