@@ -2,7 +2,7 @@
 
 All notable changes to this project. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## v1.2.0 (2026-12-11)
 
 ### Changed
 - **Exchange rates** now come from [`nbrk`](https://pypi.org/project/nbrk/), the open-source PyPI package for National Bank of Kazakhstan rates. The bot's own module is renamed to `nbk_rates.py` and keeps only message formatting and date parsing. Rates and fallback to the previous working day work as before.
