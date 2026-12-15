@@ -1,0 +1,41 @@
+services:
+  telegram:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      WA_TOKEN: ""
+      WA_VERIFY_TOKEN: ""
+      WA_APP_SECRET: ""
+    volumes:
+      - ./data:/app/data
+
+  whatsapp:
+    build: .
+    command: ["python", "-u", "wa_bot.py"]
+    restart: unless-stopped
+    stop_grace_period: 40s
+    env_file: .env
+    environment:
+      TELEGRAM_BOT_TOKEN: ""
+    volumes:
+      - ./data:/app/data
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - whatsapp
+    environment:
+      WA_DOMAIN: ${WA_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
