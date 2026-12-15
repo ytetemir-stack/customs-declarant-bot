@@ -8,7 +8,7 @@ import logging
 import os
 import re
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from dataclasses import dataclass
 from datetime import date
 from html.parser import HTMLParser
@@ -20,6 +20,7 @@ import billing
 import claude_calls as ai
 import nbk_rates
 import reports
+import security
 from files_in import file_to_blocks
 from translation_pdf import clean_html, translation_pdf
 
@@ -27,6 +28,11 @@ log = logging.getLogger(__name__)
 GRAPH = "https://graph.facebook.com/v25.0"
 MAX_DOWNLOAD = 20 * 1024 * 1024
 MAX_AGE = 7 * 86400
+# Сколько задач Claude WhatsApp выполняет одновременно (у Telegram свой AI_PARALLEL в другом контейнере).
+# На сервере 2 ГБ: по умолчанию 2, чтобы вместе с Telegram не упереться в память.
+WA_AI_PARALLEL = max(1, int(os.environ.get("WA_AI_PARALLEL", "2")))
+MAX_PENDING_PER_USER = 10   # сообщений одного номера в очереди
+MAX_PENDING_TOTAL = 500     # всего сообщений в очереди; больше — 503, Meta повторит позже
 ROWS = {
     "translate": "Перевод в PDF",
     "translate_analysis": "Перевод и анализ",
@@ -104,29 +110,32 @@ class WhatsApp:
         self.phone_id = phone_id
         self.verify_token = verify_token.encode()
         self.secret = secret.encode()
-        self.queues = [asyncio.Queue(maxsize=64) for _ in range(4)]
+        # своя очередь у каждого номера: сообщения одного человека идут по порядку,
+        # а долгий перевод одного клиента не задерживает остальных
+        self.pending: dict[str, deque] = {}
+        self.tasks: set[asyncio.Task] = set()
+        self.ai = asyncio.Semaphore(WA_AI_PARALLEL)
         self.seen = OrderedDict()
         self.conversations = OrderedDict()
 
     async def lifecycle(self, app):
         billing.init_db()
+        security.init_blocklist(billing.DB_PATH)
         async with ClientSession(
             headers={"Authorization": f"Bearer {self.token}"},
             timeout=ClientTimeout(total=60),
             raise_for_status=True,
         ) as self.http:
-            workers = [asyncio.create_task(self.worker(queue)) for queue in self.queues]
             try:
                 yield
             finally:
-                try:
-                    async with asyncio.timeout(25):
-                        await asyncio.gather(*(queue.join() for queue in self.queues))
-                except TimeoutError:
-                    log.warning("WhatsApp shutdown timed out while draining the queue")
-                for task in workers:
-                    task.cancel()
-                await asyncio.gather(*workers, return_exceptions=True)
+                if self.tasks:
+                    _, alive = await asyncio.wait(set(self.tasks), timeout=25)
+                    if alive:
+                        log.warning("WhatsApp shutdown: %d tasks still running, cancelling", len(alive))
+                    for task in alive:
+                        task.cancel()
+                    await asyncio.gather(*alive, return_exceptions=True)
 
     async def graph(self, method, path, **kwargs):
         async with self.http.request(method, f"{GRAPH}/{path}", **kwargs) as response:
@@ -220,28 +229,64 @@ class WhatsApp:
                     if (not re.fullmatch(r"[1-9][0-9]{0,14}", phone)
                             or not message_id or message_id in self.seen):
                         continue
-                    queue = self.queues[int(phone) % len(self.queues)]
-                    try:
-                        queue.put_nowait((User(phone, names.get(phone) or f"+{phone}"), message))
-                    except asyncio.QueueFull:
-                        raise web.HTTPServiceUnavailable() from None
+                    user = User(phone, names.get(phone) or f"+{phone}")
+                    verdict = self.gate(user)
+                    if verdict != "drop":
+                        if sum(len(q) for q in self.pending.values()) >= MAX_PENDING_TOTAL:
+                            raise web.HTTPServiceUnavailable()
+                        self.enqueue(user, message, verdict)
                     self.seen[message_id] = now
         return web.Response()
 
-    async def worker(self, queue):
-        while True:
-            user, message = await queue.get()
+    def gate(self, user) -> str:
+        """Блок-лист (общий с Telegram: /block -91…) и антифлуд, как в Telegram-боте."""
+        if billing.is_admin(user.id):
+            return "ok"
+        if security.blocked_in_db(user.id):
+            return "drop"
+        verdict = security.rate_check(user.id)
+        if verdict == "block":
+            log.warning("WhatsApp auto-block for flood: %s", user.id)
+        if verdict != "drop" and len(self.pending.get(user.phone, ())) >= MAX_PENDING_PER_USER:
+            return "drop"
+        return verdict
+
+    def enqueue(self, user, message, verdict):
+        queue = self.pending.get(user.phone)
+        if queue is not None:
+            queue.append((user, message, verdict))
+            return
+        self.pending[user.phone] = deque([(user, message, verdict)])
+        task = asyncio.create_task(self.run_user(user.phone))
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    async def run_user(self, phone):
+        queue = self.pending[phone]
+        try:
+            while queue:
+                user, message, verdict = queue.popleft()
+                await self.process(user, message, verdict)
+        finally:
+            self.pending.pop(phone, None)
+            if len(self.tasks) <= 1:
+                security.cleanup()
+
+    async def process(self, user, message, verdict):
+        try:
+            if verdict == "slow":
+                return await self.text(user.phone, "Слишком много сообщений подряд. Подождите минуту, пожалуйста.")
+            if verdict == "block":
+                return await self.text(
+                    user.phone, f"Бот временно не отвечает вам {security.AUTOBLOCK_MIN} мин из-за слишком частых сообщений.")
+            await self.handle(user, message)
+        except Exception as exc:
+            # HTTP exceptions can include signed media download URLs.
+            log.warning("WhatsApp message failed (%s)", type(exc).__name__)
             try:
-                await self.handle(user, message)
-            except Exception as exc:
-                # HTTP exceptions can include signed media download URLs.
-                log.warning("WhatsApp message failed (%s)", type(exc).__name__)
-                try:
-                    await self.text(user.phone, "Не удалось обработать запрос. Попробуйте ещё раз или напишите «меню».")
-                except Exception as send_error:
-                    log.warning("WhatsApp error response failed (%s)", type(send_error).__name__)
-            finally:
-                queue.task_done()
+                await self.text(user.phone, "Не удалось обработать запрос. Попробуйте ещё раз или напишите «меню».")
+            except Exception as send_error:
+                log.warning("WhatsApp error response failed (%s)", type(send_error).__name__)
 
     async def cabinet(self, user, insufficient=False):
         row = billing.touch_user(user)
@@ -303,14 +348,18 @@ class WhatsApp:
             caption = media.get("caption", "").strip()
         else:
             blocks = [{"type": "text", "text": text}]
-        await self.text(phone, f"{title}. Обрабатываю запрос…")
-        async with billing.charge(user, title) as charge:
-            if state.mode.startswith("translate"):
-                await self.translate(phone, state.mode, title, blocks, caption)
+        mode = state.mode
+        if self.ai.locked():
+            await self.text(phone, f"{title}. Сейчас много запросов — ваш в очереди, начну, как освободится место.")
+        else:
+            await self.text(phone, f"{title}. Обрабатываю запрос…")
+        async with self.ai, billing.charge(user, title) as charge:
+            if mode.startswith("translate"):
+                await self.translate(phone, mode, title, blocks, caption)
             else:
                 if caption:
                     blocks.append({"type": "text", "text": caption})
-                await self.analyze(phone, state.mode, title, blocks)
+                await self.analyze(phone, mode, title, blocks)
         if charge.balance is not None:
             await self.text(phone, charge.text())
         await self.menu(phone)
@@ -388,5 +437,6 @@ def create_app():
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
+    security.setup_logging("%(asctime)s %(levelname)s %(name)s %(message)s")
+    logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
     web.run_app(create_app(), host="0.0.0.0", port=8080, access_log=None)

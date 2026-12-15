@@ -1,33 +1,62 @@
-services:
-  telegram:
-    build: .
-    restart: unless-stopped
-    env_file: .env
-    environment:
-      WA_TOKEN: ""
-      WA_VERIFY_TOKEN: ""
-      WA_APP_SECRET: ""
-    volumes:
-      - ./data:/app/data
+# WhatsApp-канал бота декларанта: контейнер whatsapp (вебхук Meta) и Caddy (HTTPS).
+# Telegram-бот здесь НЕ запускается: он работает отдельно через deploy/run.sh (контейнер translator-bot).
+# Второй Telegram-контейнер с тем же токеном сломал бы первый (ошибка Conflict у Telegram).
+#
+# Запуск из папки с кодом бота (той же, где работает deploy/run.sh, чтобы ./data была общей):
+#   docker compose up -d --build
+# Защита такая же, как в deploy/run.sh: не root, файловая система только для чтения, лимиты памяти и CPU.
+# Лимиты под сервер 2 ГБ / 1 CPU; поменять можно в .env: WA_MEMORY, WA_CPUS.
 
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  pids_limit: 200
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
   whatsapp:
+    <<: *hardening
     build: .
+    image: translator-bot-whatsapp:latest
+    container_name: translator-bot-whatsapp
     command: ["python", "-u", "wa_bot.py"]
-    restart: unless-stopped
     stop_grace_period: 40s
     env_file: .env
     environment:
       TELEGRAM_BOT_TOKEN: ""
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,size=256m
+    cap_drop:
+      - ALL
+    mem_limit: ${WA_MEMORY:-512m}
+    memswap_limit: ${WA_MEMORY:-512m}
+    cpus: ${WA_CPUS:-1}
     volumes:
-      - ./data:/app/data
+      - ${DATA_DIR:-./data}:/app/data
+    expose:
+      - "8080"
 
   caddy:
+    <<: *hardening
     image: caddy:2-alpine
-    restart: unless-stopped
+    container_name: translator-bot-caddy
     depends_on:
       - whatsapp
     environment:
-      WA_DOMAIN: ${WA_DOMAIN:-localhost}
+      WA_DOMAIN: ${WA_DOMAIN:?Укажите WA_DOMAIN в .env}
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    mem_limit: 128m
+    memswap_limit: 128m
     ports:
       - "80:80"
       - "443:443"

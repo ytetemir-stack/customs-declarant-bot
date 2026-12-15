@@ -26,11 +26,12 @@ STRIKES_TO_BLOCK = 3  # превышений лимита за час → вре
 _SECRET_PATTERNS = [
     re.compile(r"\d{6,}:[A-Za-z0-9_-]{30,}"),    # токен Telegram-бота (в том числе внутри URL api.telegram.org/bot…)
     re.compile(r"sk-ant-[A-Za-z0-9_\-]{10,}"),   # ключ Claude API
+    re.compile(r"EAA[A-Za-z0-9]{30,}"),           # токен Meta (WhatsApp Cloud API)
 ]
 
 
 def redact(text: str) -> str:
-    for name in ("TELEGRAM_BOT_TOKEN", "ANTHROPIC_API_KEY"):
+    for name in ("TELEGRAM_BOT_TOKEN", "ANTHROPIC_API_KEY", "WA_TOKEN", "WA_APP_SECRET", "WA_VERIFY_TOKEN"):
         val = os.environ.get(name, "")
         if len(val) >= 8:
             text = text.replace(val, f"<{name}>")
@@ -73,6 +74,15 @@ def init_blocklist(db_path: str) -> None:
 
 def is_blocked(uid: int) -> bool:
     return uid in _blocked
+
+
+def blocked_in_db(uid: int) -> bool:
+    """Проверка прямо по базе: для второго процесса (WhatsApp), чтобы /block из Telegram действовал сразу."""
+    try:
+        with sqlite3.connect(_db_path) as con:
+            return con.execute("SELECT 1 FROM blocked WHERE id=?", (uid,)).fetchone() is not None
+    except sqlite3.Error:
+        return uid in _blocked
 
 
 def block(uid: int, note: str = "") -> None:
