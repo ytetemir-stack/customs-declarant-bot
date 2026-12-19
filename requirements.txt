@@ -8,3 +8,4 @@ pypdf>=6
 pillow>=11
 weasyprint>=66
 nbrk>=0.1,<1
+aiohttp>=3.12,<4

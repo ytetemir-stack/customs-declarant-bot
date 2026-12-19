@@ -1,0 +1,9 @@
+{$WA_DOMAIN} {
+	handle /webhook {
+		reverse_proxy whatsapp:8080
+	}
+
+	handle {
+		respond 404
+	}
+}
